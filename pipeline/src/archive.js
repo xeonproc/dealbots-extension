@@ -353,6 +353,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-11-27",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/cyber-monday-computer-accessories-deals.html`,
+      lastmod: "2026-11-28",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
