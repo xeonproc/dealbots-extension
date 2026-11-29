@@ -358,6 +358,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-11-28",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/holiday-lights-decoration-deals.html`,
+      lastmod: "2026-11-29",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
