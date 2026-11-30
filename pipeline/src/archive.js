@@ -363,6 +363,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-11-29",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/cookware-knife-set-deals.html`,
+      lastmod: "2026-11-30",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
