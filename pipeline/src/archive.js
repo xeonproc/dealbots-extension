@@ -368,6 +368,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-11-30",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/winter-coat-boot-deals.html`,
+      lastmod: "2026-12-01",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
