@@ -373,6 +373,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-12-01",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/luggage-travel-gear-deals.html`,
+      lastmod: "2026-12-02",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
