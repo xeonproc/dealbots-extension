@@ -378,6 +378,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-12-02",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/jewelry-watch-deals.html`,
+      lastmod: "2026-12-03",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
