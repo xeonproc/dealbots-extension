@@ -1,5 +1,6 @@
 import { config } from "./config.js";
 import { callClaudeJSON } from "./anthropic.js";
+import { callGeminiJSON } from "./gemini.js";
 import { PRICE_CLAIMS } from "./parseDealText.js";
 
 const RETAILER =
@@ -229,38 +230,83 @@ Products:
 ${JSON.stringify(deals.map(dealForBlurbPrompt), null, 2)}`;
 }
 
+// "gemini" (default) uses the free tier when GEMINI_API_KEY is set.
+// "anthropic" is opt-in. Anything else, including "template", skips the model.
+export function blurbProvider() {
+  const raw = (process.env.BLURB_PROVIDER || "gemini").trim().toLowerCase();
+  if (raw === "template" || raw === "none" || raw === "off") return "template";
+  if (raw === "anthropic" || raw === "claude") return "anthropic";
+  return "gemini";
+}
+
+function isRateLimitError(err) {
+  return /\b429\b|RESOURCE_EXHAUSTED|rate limit|too many requests/i.test(String(err && err.message));
+}
+
 // The only model output in the pipeline: a short blurb per deal. Prices,
 // list prices, discount percents, and the price-history flag are already
-// set by the caller. The model may quote those figures exactly.
+// set by the caller. The model may quote those figures exactly. A missing
+// key, a rate limit, or any other model failure publishes the template
+// instead of failing the day's run.
 export async function addBlurbs(deals) {
   if (!deals || deals.length === 0) return [];
+  try {
+    return await writeBlurbs(deals);
+  } catch (err) {
+    console.warn("[blurbs] Blurb step failed, using template blurbs.", err);
+    return deals.map((c) => ({ ...c, blurb: templateBlurb(c) }));
+  }
+}
 
+async function writeBlurbs(deals) {
   const withFallback = () => deals.map((c) => ({ ...c, blurb: templateBlurb(c) }));
+  const provider = blurbProvider();
 
-  if (!config.anthropicApiKey) {
-    console.warn("[rankWithClaude] No ANTHROPIC_API_KEY set — using fallback blurbs instead of calling Claude.");
+  if (provider === "template") {
+    console.warn("[blurbs] BLURB_PROVIDER=template — using template blurbs.");
     return withFallback();
   }
 
-  const prompt = buildBlurbPrompt(deals);
+  if (provider === "anthropic") {
+    if (!(process.env.ANTHROPIC_API_KEY || "").trim()) {
+      console.warn("[blurbs] BLURB_PROVIDER=anthropic but ANTHROPIC_API_KEY is not set — using template blurbs.");
+      return withFallback();
+    }
+    return blurbsFromModel(deals, withFallback, callClaudeJSON, "Claude");
+  }
 
+  if (!(process.env.GEMINI_API_KEY || "").trim()) {
+    console.warn("[blurbs] No GEMINI_API_KEY set — using template blurbs.");
+    return withFallback();
+  }
+  return blurbsFromModel(deals, withFallback, callGeminiJSON, "Gemini");
+}
+
+async function blurbsFromModel(deals, withFallback, call, label) {
+  const prompt = buildBlurbPrompt(deals);
   let blurbs;
   try {
-    // A few dozen words per deal, up to maxDealsPerDay of them.
-    blurbs = await callClaudeJSON(prompt, { maxTokens: 2048 });
+    // One call for the whole day's picks.
+    blurbs = await call(prompt, { maxTokens: 2048, maxOutputTokens: 2048 });
   } catch (err) {
-    console.warn("[rankWithClaude] Claude call/parse failed, using fallback blurbs.", err);
+    const limited = isRateLimitError(err);
+    console.warn(
+      limited
+        ? `[blurbs] ${label} rate-limited, using template blurbs.`
+        : `[blurbs] ${label} call/parse failed, using template blurbs.`,
+      err
+    );
     return withFallback();
   }
 
   if (!Array.isArray(blurbs)) {
-    console.warn("[rankWithClaude] Claude did not return a JSON array — using fallback blurbs.");
+    console.warn(`[blurbs] ${label} did not return a JSON array — using template blurbs.`);
     return withFallback();
   }
 
   return deals.map((c, i) => ({
     ...c,
-    blurb: cleanWhy(blurbs[i], templateBlurb(c), c),
+    blurb: cleanWhy(typeof blurbs[i] === "string" ? blurbs[i] : "", templateBlurb(c), c),
   }));
 }
 
