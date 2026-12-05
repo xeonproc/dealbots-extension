@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { orderVerifiedDeals, rankSlickdealsDeterministic } from "../src/rankSlickdeals.js";
-import { addBlurbs, buildBlurbPrompt, cleanWhy, titleForPrompt } from "../src/rankWithClaude.js";
+import { addBlurbs, buildBlurbPrompt, cleanWhy, templateBlurb, titleForPrompt } from "../src/rankWithClaude.js";
+import { PRICE_CLAIMS } from "../src/parseDealText.js";
 import { buildFeed } from "../src/buildFeed.js";
 import { findCandidates, findManualCandidates } from "../src/analyze.js";
 import { dealNumberError } from "../src/validateDeal.js";
@@ -257,11 +258,11 @@ test("prompt titles drop the store name and the price, and the blurb prompt stay
   assert.match(prompt.slice(prompt.indexOf("Example 2"), prompt.indexOf("Example 3")), /checkout code/);
 });
 
-test("without an API key the why is a sentence and the numbers stay put", async () => {
+test("without an API key the why is a template and the numbers stay put", async () => {
   assert.equal(config.anthropicApiKey, "");
   const [deal] = await addBlurbs([
     {
-      title: "Anker 737 Power Bank $45.99",
+      title: "Anker 737 Power Bank $45.99 at Amazon",
       category: "Electronics > Portable Power",
       currentPrice: 45.99,
       listPrice: 78.85,
@@ -273,8 +274,48 @@ test("without an API key the why is a sentence and the numbers stay put", async 
   assert.equal(deal.listPrice, 78.85);
   assert.equal(deal.discountPct, 42);
   assert.equal(deal.priceHistoryChecked, true);
-  assert.match(deal.blurb, /community-picked deal/i);
-  assert.doesNotMatch(deal.blurb, /\$|\d+\s*%/);
+  assert.equal(
+    deal.blurb,
+    "$45.99, was $78.85, 42% off. The price was checked against its own history."
+  );
+  assert.doesNotMatch(deal.blurb, /amazon|walmart|target|slickdeals/i);
+  assert.doesNotMatch(deal.blurb, /on sale|coupon|code|lowest/i);
+});
+
+test("template blurbs use only parsed price claims and never name a store", () => {
+  assert.deepEqual(Object.values(PRICE_CLAIMS).sort(), ["Coupon deal", "Lowest price", "On sale"]);
+
+  assert.equal(
+    templateBlurb({ title: "Mug at Amazon", currentPrice: 7.99, priceClaim: PRICE_CLAIMS.onSale, requiresCode: false }),
+    "On sale at $7.99."
+  );
+  assert.equal(
+    templateBlurb({ title: "Mug at Walmart", currentPrice: 4.5, priceClaim: PRICE_CLAIMS.lowest }),
+    "Posted at $4.50 as the lowest price."
+  );
+  assert.equal(
+    templateBlurb({ currentPrice: 12.99, priceClaim: PRICE_CLAIMS.coupon, requiresCode: true }),
+    "Coupon deal at $12.99. A checkout code is required."
+  );
+  assert.equal(
+    templateBlurb({ price: 9, priceClaim: "Best price ever", requiresCode: false }),
+    "Listed at $9.00."
+  );
+  assert.equal(templateBlurb({ title: "No price at Amazon", category: "at Amazon" }), "A community-picked deal.");
+  assert.equal(
+    templateBlurb({ category: "Electronics > Portable Power" }),
+    "A community-picked deal in Electronics > Portable Power."
+  );
+  assert.doesNotMatch(
+    templateBlurb({ currentPrice: 3, priceClaim: PRICE_CLAIMS.coupon, requiresCode: false }),
+    /\bcode\b/i
+  );
+
+  for (const claim of Object.values(PRICE_CLAIMS)) {
+    const blurb = templateBlurb({ title: "Widget at Target", currentPrice: 9.5, priceClaim: claim });
+    assert.match(blurb, /\$9\.50/);
+    assert.doesNotMatch(blurb, /amazon|walmart|target|best buy|ebay/i);
+  }
 });
 
 test("price history path sets the verdict only from the 90-day baseline", () => {

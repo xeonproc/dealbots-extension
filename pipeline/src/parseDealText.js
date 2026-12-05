@@ -39,11 +39,19 @@ function listPriceIn(text) {
   return null;
 }
 
+// The only price-claim labels the parser emits. Blurb templates must use
+// these strings and no others.
+export const PRICE_CLAIMS = Object.freeze({
+  lowest: "Lowest price",
+  onSale: "On sale",
+  coupon: "Coupon deal",
+});
+
 function claimFromText(text) {
-  if (/\b(lowest\s+price|all[- ]time\s+low|\batl\b)/i.test(text)) return "Lowest price";
-  if (/\bon sale\b/i.test(text)) return "On sale";
+  if (/\b(lowest\s+price|all[- ]time\s+low|\batl\b)/i.test(text)) return PRICE_CLAIMS.lowest;
+  if (/\bon sale\b/i.test(text)) return PRICE_CLAIMS.onSale;
   if (/\b(clip\s+coupon|coupon|promo\s+code|with\s+code|use\s+code|using\s+code)\b/i.test(text)) {
-    return "Coupon deal";
+    return PRICE_CLAIMS.coupon;
   }
   return null;
 }

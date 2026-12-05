@@ -1,12 +1,92 @@
 import { config } from "./config.js";
 import { callClaudeJSON } from "./anthropic.js";
+import { PRICE_CLAIMS } from "./parseDealText.js";
 
-function fallbackBlurb(candidate) {
-  const category = candidate.category ? ` in ${candidate.category}` : "";
-  if (candidate.requiresCode) {
-    return `A community-picked deal${category} that needs a code at checkout.`;
+const RETAILER =
+  /\b(amazon|walmart|target|best buy|slickdeals|woot|ebay|costco|newegg)\b/i;
+
+function moneyText(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return `$${value.toFixed(2)}`;
+}
+
+function currentPriceOf(deal) {
+  if (!deal) return null;
+  if (typeof deal.currentPrice === "number" && Number.isFinite(deal.currentPrice)) {
+    return deal.currentPrice;
   }
-  return `A community-picked deal${category}.`;
+  if (typeof deal.price === "number" && Number.isFinite(deal.price)) return deal.price;
+  return null;
+}
+
+function knownPriceClaim(deal) {
+  if (!deal) return null;
+  const claim = deal.priceClaim;
+  return Object.values(PRICE_CLAIMS).includes(claim) ? claim : null;
+}
+
+// A was/now line only when the stored numbers are a real discount. The
+// percent is the integer already on the deal, not a figure recomputed here.
+function discountLead(deal, price, priceText) {
+  if (price == null || priceText == null || !deal) return null;
+  const { listPrice, discountPct } = deal;
+  if (typeof listPrice !== "number" || !Number.isFinite(listPrice) || listPrice <= price) return null;
+  if (typeof discountPct !== "number" || !Number.isInteger(discountPct) || discountPct < 1) return null;
+  const was = moneyText(listPrice);
+  if (!was) return null;
+  return `${priceText}, was ${was}, ${discountPct}% off`;
+}
+
+function claimLead(claim, priceText) {
+  if (claim === PRICE_CLAIMS.onSale) return priceText ? `On sale at ${priceText}` : "On sale";
+  if (claim === PRICE_CLAIMS.lowest) {
+    return priceText ? `Posted at ${priceText} as the lowest price` : "Posted as the lowest price";
+  }
+  if (claim === PRICE_CLAIMS.coupon) return priceText ? `Coupon deal at ${priceText}` : "Coupon deal";
+  return null;
+}
+
+function safeCategory(category) {
+  if (typeof category !== "string") return "";
+  const cleaned = category.replace(/\s+/g, " ").trim();
+  if (!cleaned || cleaned.length > 80) return "";
+  if (RETAILER.test(cleaned)) return "";
+  return cleaned;
+}
+
+function withPeriod(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return "A community-picked deal.";
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+// Plain wording from fields the pipeline already parsed. No store names,
+// and no claim that is not one of PRICE_CLAIMS.
+export function templateBlurb(deal) {
+  try {
+    const price = currentPriceOf(deal);
+    const priceText = moneyText(price);
+    const claim = knownPriceClaim(deal);
+    const discount = discountLead(deal, price, priceText);
+    const fromClaim = claimLead(claim, priceText);
+
+    let lead = discount || fromClaim;
+    if (!lead && priceText) lead = `Listed at ${priceText}`;
+    if (!lead) {
+      const category = safeCategory(deal && deal.category);
+      lead = category ? `A community-picked deal in ${category}` : "A community-picked deal";
+    }
+
+    const sentences = [withPeriod(lead)];
+    if (discount && claim === PRICE_CLAIMS.coupon) sentences.push("Coupon deal.");
+    if (deal && deal.requiresCode === true) sentences.push("A checkout code is required.");
+    if (deal && deal.priceHistoryChecked === true) {
+      sentences.push("The price was checked against its own history.");
+    }
+    return sentences.join(" ");
+  } catch {
+    return "A community-picked deal.";
+  }
 }
 
 // Forum titles often carry a price and "at Amazon". The card already shows
@@ -155,7 +235,7 @@ ${JSON.stringify(deals.map(dealForBlurbPrompt), null, 2)}`;
 export async function addBlurbs(deals) {
   if (!deals || deals.length === 0) return [];
 
-  const withFallback = () => deals.map((c) => ({ ...c, blurb: fallbackBlurb(c) }));
+  const withFallback = () => deals.map((c) => ({ ...c, blurb: templateBlurb(c) }));
 
   if (!config.anthropicApiKey) {
     console.warn("[rankWithClaude] No ANTHROPIC_API_KEY set — using fallback blurbs instead of calling Claude.");
@@ -180,7 +260,7 @@ export async function addBlurbs(deals) {
 
   return deals.map((c, i) => ({
     ...c,
-    blurb: cleanWhy(blurbs[i], fallbackBlurb(c), c),
+    blurb: cleanWhy(blurbs[i], templateBlurb(c), c),
   }));
 }
 
