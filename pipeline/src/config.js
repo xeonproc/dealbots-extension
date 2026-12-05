@@ -1,6 +1,6 @@
 export const config = {
   // "slickdeals" - fully automated (default): reads Slickdeals' public RSS
-  //                feed, code parses prices, Claude writes only the blurb
+  //                feed, code parses prices, the blurb step only writes copy
   // "manual"     - read pipeline/candidates.json, which you fill in by hand
   // "mock"       - read pipeline/fixtures/*.json (for testing the pipeline
   //                itself, not real deals)
@@ -8,10 +8,18 @@ export const config = {
   //                a paid Keepa plan or a PA-API-eligible Associates account)
   dataSource: process.env.DATA_SOURCE || "slickdeals",
 
+  // Default blurb writer is the Gemini API free tier: no billing account,
+  // one generateContent call per run. Unset BLURB_PROVIDER to keep that.
+  // "template" skips the model. "anthropic" is optional and stays off
+  // unless set explicitly — a leftover ANTHROPIC_API_KEY is not enough.
+  blurbProvider: (process.env.BLURB_PROVIDER || "gemini").trim().toLowerCase() || "gemini",
+  geminiApiKey: process.env.GEMINI_API_KEY || "",
+  // Stable Flash-Lite. Free-tier input and output are free of charge.
+  // Override with GEMINI_MODEL only to another free-tier model.
+  geminiModel: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || "",
-  // Task is bounded extraction + ranking from short text, not open-ended
-  // reasoning — well within Haiku's range, and ~2x cheaper than Sonnet 5.
-  // Revert to "claude-sonnet-5" if picks start looking worse.
+  // Used only when BLURB_PROVIDER=anthropic.
   anthropicModel: process.env.ANTHROPIC_MODEL || "claude-haiku-4-5",
   // Only needed if ANTHROPIC_API_KEY is an org-level key not scoped to a
   // workspace (Console error: "not scoped to a workspace"). Prefer creating
@@ -31,7 +39,7 @@ export const config = {
   minDiscountPct: Number(process.env.MIN_DISCOUNT_PCT || 20),
 
   // deals[0] is the extension's featured pick; the rest populate the "see
-  // other deals" page — same daily Claude call powers both surfaces.
+  // other deals" page — one blurb call per run covers both surfaces.
   maxDealsPerDay: Number(process.env.MAX_DEALS_PER_DAY || 8),
 
   moreDealsUrl: process.env.MORE_DEALS_URL || "https://xeonproc.github.io/dealbots-extension/",

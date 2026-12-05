@@ -1,12 +1,93 @@
 import { config } from "./config.js";
 import { callClaudeJSON } from "./anthropic.js";
+import { callGeminiJSON } from "./gemini.js";
+import { PRICE_CLAIMS } from "./parseDealText.js";
 
-function fallbackBlurb(candidate) {
-  const category = candidate.category ? ` in ${candidate.category}` : "";
-  if (candidate.requiresCode) {
-    return `A community-picked deal${category} that needs a code at checkout.`;
+const RETAILER =
+  /\b(amazon|walmart|target|best buy|slickdeals|woot|ebay|costco|newegg)\b/i;
+
+function moneyText(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return `$${value.toFixed(2)}`;
+}
+
+function currentPriceOf(deal) {
+  if (!deal) return null;
+  if (typeof deal.currentPrice === "number" && Number.isFinite(deal.currentPrice)) {
+    return deal.currentPrice;
   }
-  return `A community-picked deal${category}.`;
+  if (typeof deal.price === "number" && Number.isFinite(deal.price)) return deal.price;
+  return null;
+}
+
+function knownPriceClaim(deal) {
+  if (!deal) return null;
+  const claim = deal.priceClaim;
+  return Object.values(PRICE_CLAIMS).includes(claim) ? claim : null;
+}
+
+// A was/now line only when the stored numbers are a real discount. The
+// percent is the integer already on the deal, not a figure recomputed here.
+function discountLead(deal, price, priceText) {
+  if (price == null || priceText == null || !deal) return null;
+  const { listPrice, discountPct } = deal;
+  if (typeof listPrice !== "number" || !Number.isFinite(listPrice) || listPrice <= price) return null;
+  if (typeof discountPct !== "number" || !Number.isInteger(discountPct) || discountPct < 1) return null;
+  const was = moneyText(listPrice);
+  if (!was) return null;
+  return `${priceText}, was ${was}, ${discountPct}% off`;
+}
+
+function claimLead(claim, priceText) {
+  if (claim === PRICE_CLAIMS.onSale) return priceText ? `On sale at ${priceText}` : "On sale";
+  if (claim === PRICE_CLAIMS.lowest) {
+    return priceText ? `Posted at ${priceText} as the lowest price` : "Posted as the lowest price";
+  }
+  if (claim === PRICE_CLAIMS.coupon) return priceText ? `Coupon deal at ${priceText}` : "Coupon deal";
+  return null;
+}
+
+function safeCategory(category) {
+  if (typeof category !== "string") return "";
+  const cleaned = category.replace(/\s+/g, " ").trim();
+  if (!cleaned || cleaned.length > 80) return "";
+  if (RETAILER.test(cleaned)) return "";
+  return cleaned;
+}
+
+function withPeriod(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return "A community-picked deal.";
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+// Plain wording from fields the pipeline already parsed. No store names,
+// and no claim that is not one of PRICE_CLAIMS.
+export function templateBlurb(deal) {
+  try {
+    const price = currentPriceOf(deal);
+    const priceText = moneyText(price);
+    const claim = knownPriceClaim(deal);
+    const discount = discountLead(deal, price, priceText);
+    const fromClaim = claimLead(claim, priceText);
+
+    let lead = discount || fromClaim;
+    if (!lead && priceText) lead = `Listed at ${priceText}`;
+    if (!lead) {
+      const category = safeCategory(deal && deal.category);
+      lead = category ? `A community-picked deal in ${category}` : "A community-picked deal";
+    }
+
+    const sentences = [withPeriod(lead)];
+    if (discount && claim === PRICE_CLAIMS.coupon) sentences.push("Coupon deal.");
+    if (deal && deal.requiresCode === true) sentences.push("A checkout code is required.");
+    if (deal && deal.priceHistoryChecked === true) {
+      sentences.push("The price was checked against its own history.");
+    }
+    return sentences.join(" ");
+  } catch {
+    return "A community-picked deal.";
+  }
 }
 
 // Forum titles often carry a price and "at Amazon". The card already shows
@@ -149,38 +230,83 @@ Products:
 ${JSON.stringify(deals.map(dealForBlurbPrompt), null, 2)}`;
 }
 
+// "gemini" (default) uses the free tier when GEMINI_API_KEY is set.
+// "anthropic" is opt-in. Anything else, including "template", skips the model.
+export function blurbProvider() {
+  const raw = (process.env.BLURB_PROVIDER || "gemini").trim().toLowerCase();
+  if (raw === "template" || raw === "none" || raw === "off") return "template";
+  if (raw === "anthropic" || raw === "claude") return "anthropic";
+  return "gemini";
+}
+
+function isRateLimitError(err) {
+  return /\b429\b|RESOURCE_EXHAUSTED|rate limit|too many requests/i.test(String(err && err.message));
+}
+
 // The only model output in the pipeline: a short blurb per deal. Prices,
 // list prices, discount percents, and the price-history flag are already
-// set by the caller. The model may quote those figures exactly.
+// set by the caller. The model may quote those figures exactly. A missing
+// key, a rate limit, or any other model failure publishes the template
+// instead of failing the day's run.
 export async function addBlurbs(deals) {
   if (!deals || deals.length === 0) return [];
+  try {
+    return await writeBlurbs(deals);
+  } catch (err) {
+    console.warn("[blurbs] Blurb step failed, using template blurbs.", err);
+    return deals.map((c) => ({ ...c, blurb: templateBlurb(c) }));
+  }
+}
 
-  const withFallback = () => deals.map((c) => ({ ...c, blurb: fallbackBlurb(c) }));
+async function writeBlurbs(deals) {
+  const withFallback = () => deals.map((c) => ({ ...c, blurb: templateBlurb(c) }));
+  const provider = blurbProvider();
 
-  if (!config.anthropicApiKey) {
-    console.warn("[rankWithClaude] No ANTHROPIC_API_KEY set — using fallback blurbs instead of calling Claude.");
+  if (provider === "template") {
+    console.warn("[blurbs] BLURB_PROVIDER=template — using template blurbs.");
     return withFallback();
   }
 
-  const prompt = buildBlurbPrompt(deals);
+  if (provider === "anthropic") {
+    if (!(process.env.ANTHROPIC_API_KEY || "").trim()) {
+      console.warn("[blurbs] BLURB_PROVIDER=anthropic but ANTHROPIC_API_KEY is not set — using template blurbs.");
+      return withFallback();
+    }
+    return blurbsFromModel(deals, withFallback, callClaudeJSON, "Claude");
+  }
 
+  if (!(process.env.GEMINI_API_KEY || "").trim()) {
+    console.warn("[blurbs] No GEMINI_API_KEY set — using template blurbs.");
+    return withFallback();
+  }
+  return blurbsFromModel(deals, withFallback, callGeminiJSON, "Gemini");
+}
+
+async function blurbsFromModel(deals, withFallback, call, label) {
+  const prompt = buildBlurbPrompt(deals);
   let blurbs;
   try {
-    // A few dozen words per deal, up to maxDealsPerDay of them.
-    blurbs = await callClaudeJSON(prompt, { maxTokens: 2048 });
+    // One call for the whole day's picks.
+    blurbs = await call(prompt, { maxTokens: 2048, maxOutputTokens: 2048 });
   } catch (err) {
-    console.warn("[rankWithClaude] Claude call/parse failed, using fallback blurbs.", err);
+    const limited = isRateLimitError(err);
+    console.warn(
+      limited
+        ? `[blurbs] ${label} rate-limited, using template blurbs.`
+        : `[blurbs] ${label} call/parse failed, using template blurbs.`,
+      err
+    );
     return withFallback();
   }
 
   if (!Array.isArray(blurbs)) {
-    console.warn("[rankWithClaude] Claude did not return a JSON array — using fallback blurbs.");
+    console.warn(`[blurbs] ${label} did not return a JSON array — using template blurbs.`);
     return withFallback();
   }
 
   return deals.map((c, i) => ({
     ...c,
-    blurb: cleanWhy(blurbs[i], fallbackBlurb(c), c),
+    blurb: cleanWhy(typeof blurbs[i] === "string" ? blurbs[i] : "", templateBlurb(c), c),
   }));
 }
 

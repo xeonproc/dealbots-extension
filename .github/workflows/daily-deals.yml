@@ -27,7 +27,11 @@ jobs:
           # Kill switch. Set the FEED_PAUSED Actions variable to "true"
           # to publish an empty feed (no store update required). See README.
           FEED_PAUSED: ${{ vars.FEED_PAUSED }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Free-tier Gemini key. Optional: with it unset, or if the call
+          # fails or is rate-limited, the run still publishes template blurbs.
+          # Do not add a billing account to this key's project. ANTHROPIC_API_KEY
+          # is not read. Delete that secret when you no longer want it.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AFFILIATE_TAG: ${{ vars.AFFILIATE_TAG }}
           # Social posting — optional. Empty/unset secrets mean notify.js
           # just logs "not configured" and skips that channel; nothing
