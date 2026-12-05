@@ -1,8 +1,10 @@
 # Dealbots — AI Deal of the Day
 
-A Chrome extension that shows one AI-picked "deal of the day," found and
-written fully automatically by Claude — plus a "see other deals" page with
-the rest of the day's picks. Live at:
+A Chrome extension that shows one picked "deal of the day," found
+automatically from public deal posts, plus a "see other deals" page with
+the rest of the day's picks. The short blurb is written by the Gemini API
+free tier when `GEMINI_API_KEY` is set, and by a plain template when it is
+not. Live at:
 
 - Extension: load unpacked from `extension/` (not yet published to the
   Chrome Web Store)
@@ -16,7 +18,7 @@ pipeline/  (run daily, e.g. via GitHub Actions)
   1. Fetch candidate posts        -> sources/slickdeals.js (Slickdeals' public RSS feed)
   2. Parse price in code          -> parseDealText.js
   3. Re-check before publishing   -> verifyDeal.js (thread still open; product-page price within 10%)
-  4. Blurb                        -> rankSlickdeals.js (Claude writes only the blurb)
+  4. Blurb                        -> rankWithClaude.js (Gemini free tier, or a template)
   5. Write feed                   -> buildFeed.js -> extension/deals.json
   6. Write archive + sitemap      -> archive.js -> deals/<date>.html, sitemap.xml, robots.txt
   7. Post to socials (optional)   -> notify.js -> Telegram / Mastodon, if configured
@@ -40,9 +42,11 @@ deals/<date>.html  (one permanent page per day, e.g. deals/2026-09-30.html)
   forever. This is the SEO acquisition channel — see "Traffic strategy".
 ```
 
-The pipeline never runs inside the browser and the Anthropic API key never
-ships in the extension — only your machine (or GitHub Actions, once that's
-enabled) sees it. The extension itself just fetches a static JSON feed.
+The pipeline never runs inside the browser. A Gemini API key, if you add
+one, never ships in the extension — only your machine or GitHub Actions
+sees it. With no key, the daily run still publishes and fills each blurb
+from the parsed price and price claim. The extension itself just fetches
+a static JSON feed.
 
 ### Why Slickdeals' RSS feed instead of Keepa or Amazon PA-API?
 
@@ -72,9 +76,13 @@ price, and whether a code is required with fixed patterns. `discountPct`
 is always `round((list − price) / list)`, never a number the model
 produced. A deal whose price, list price, and discount don't agree — or
 whose price is not below the list price — is dropped before the feed is
-written. Claude only writes the blurb under "Why this made the cut", and
-a dollar amount or "N% off" that doesn't match the parsed price fields is
-dropped. The "checked against
+written. The model only writes the blurb under "Why this made the cut",
+and a dollar amount or "N% off" that doesn't match the parsed price fields
+is dropped. If no key is set, or the call fails or is rate-limited, the
+blurb is a plain sentence from those same fields: the price, a was-price
+and percent when both were parsed, and a price claim only when it is
+exactly "On sale", "Lowest price", or "Coupon deal" (the only labels
+`parseDealText.js` emits). It does not name a store. The "checked against
 price history" flag is set only by the Keepa/fixture path, which compares
 the price to the product's own 90-day average. `sources/keepaLive.js` is
 still an unimplemented stub and needs a paid key; the daily path does not
@@ -98,12 +106,12 @@ buy-box price.
 ## Status
 
 - ✅ Extension UI (popup) — confirmed working, loaded unpacked in Chrome
-- ✅ Fully automated pipeline (`DATA_SOURCE=slickdeals`, the default) — confirmed working end to end against the live Slickdeals feed and real Claude API, now returning up to 8 ranked picks per run
-- ✅ Running on Claude Haiku 4.5 (switched from Sonnet 5 — quality-checked side by side on live data first; ~2x cheaper, and at this volume both cost cents/month regardless)
+- ✅ Fully automated pipeline (`DATA_SOURCE=slickdeals`, the default) — ranks in code and returns up to 8 picks per run. The blurb step does not choose the picks.
+- ✅ Blurbs default to Gemini `gemini-3.5-flash-lite` on the free tier (no billing account, one call per run). No key, a rate limit, or any other model failure publishes a template blurb instead of skipping the day. See "Free blurb writer".
 - ✅ "See other deals" page (`index.html`, GitHub Pages root) — colorful card grid of every pick, confirmed working including product images (needed `referrerpolicy="no-referrer"` — Slickdeals' image CDN blocks cross-origin embeds by Referer header otherwise)
 - ✅ Repo pushed to GitHub: https://github.com/xeonproc/dealbots-extension
 - ✅ GitHub Pages serving both the feed and the deals page publicly
-- ✅ `ANTHROPIC_API_KEY` set as a GitHub Actions repo secret, ready for later
+- ✅ Daily workflow reads `GEMINI_API_KEY` (optional). `ANTHROPIC_API_KEY` is no longer used by Actions and can be deleted from repository secrets.
 - ⏳ Amazon PA-API integration (`pipeline/src/sources/keepaLive.js`) — stubbed, throws until implemented (blocked on 3 qualifying sales)
 - ✅ GitHub Actions daily workflow (`.github/workflows/daily-deals.yml`) updated for `DATA_SOURCE=slickdeals`, ready to test via manual `workflow_dispatch`
 - ✅ Chrome Web Store submission — submitted, pending review
@@ -117,8 +125,10 @@ buy-box price.
 `pipeline/src/config.js` defaults for anything it sets, even a var the code
 no longer expects you to set. This bit us once — `.env` had `ANTHROPIC_MODEL`
 and `MAX_DEALS_PER_DAY` hardcoded from early setup, which silently overrode
-later default changes in `config.js` for both. If a code default change
-doesn't seem to take effect, check `.env` first.
+later default changes in `config.js` for both. The same applies to
+`GEMINI_MODEL`: leave it unset unless you mean to override, and only point
+it at a model whose free-tier price is "Free of charge". If a code default
+change doesn't seem to take effect, check `.env` first.
 
 ## Running the pipeline
 
@@ -141,7 +151,7 @@ cd pipeline
 npm run build:mock
 ```
 
-**Hearing the blurb voice without publishing** (needs `ANTHROPIC_API_KEY` in the environment; does not rewrite the feed, archive, or post):
+**Hearing the blurb voice without publishing** (does not rewrite the feed, archive, or post). With `GEMINI_API_KEY` set, this makes one Gemini call. With no key, it prints the template:
 
 ```sh
 cd pipeline
@@ -149,6 +159,47 @@ npm run blurbs:sample
 ```
 
 That writes blurbs for the first few deals already in `extension/deals.json`. A path and a count override it: `node src/sampleBlurbs.js ../extension/deals.json 3`. The same script is the manual "Sample deal blurbs" Action, which also does not publish.
+
+## Free blurb writer
+
+GitHub Models was retired on July 30, 2026. The playground, catalog, and inference API are gone, so the workflow's `GITHUB_TOKEN` cannot call a model. The daily job uses the Gemini Developer API free tier instead. That tier does not need a billing account. The model is `gemini-3.5-flash-lite` (stable Flash-Lite). Google's pricing page lists its free-tier input and output, including thinking tokens, as **free of charge**. The job makes one `generateContent` call per run, for every pick together. It does not turn on grounding, search, or maps. Those are not on this model's free tier, and the paid tier bills them.
+
+Leave billing unset. Linking a billing account moves the project to a paid tier. Paid usage can require prepay, and a zero balance then fails calls until you add credits. `GEMINI_MODEL` is optional. Point it only at a model whose free-tier price is "Free of charge". `gemini-2.5-flash-lite` is still served, but Google limits new projects to people who have already used the 2.5 models and points new work at a current Flash-Lite.
+
+If `GEMINI_API_KEY` is missing, or the call fails, times out, or comes back rate-limited (`429` / `RESOURCE_EXHAUSTED`), the run still publishes. Each blurb is then a template sentence from data the parser already stored. It can include the current price, the was-price and integer percent when both exist, "On sale", "Posted as the lowest price", or "Coupon deal", plus a checkout-code sentence only when `requiresCode` is true and a history sentence only when `priceHistoryChecked` is true. It does not name a retailer and does not invent a spec, a percent, or a claim. The day's picks are not dropped because the blurb step failed.
+
+Anthropic is off unless you set `BLURB_PROVIDER=anthropic` yourself, and the Actions workflow does not set that. A leftover `ANTHROPIC_API_KEY` is not read. You can delete that secret. `BLURB_PROVIDER=template` forces the template even when a Gemini key is present.
+
+### Documented free-tier limits
+
+Checked against Google's [pricing](https://ai.google.dev/gemini-api/docs/pricing), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), and [billing](https://ai.google.dev/gemini-api/docs/billing) pages:
+
+- Free tier means an active project or free trial, with no billing account. Some projects need verification before the free tier works. The free tier has no spend cap because it is not billed.
+- Limits are requests per minute (RPM), input tokens per minute (TPM), and requests per day (RPD). They apply per project, not per key. RPD resets at midnight Pacific time. Going over any one of them is a rate-limit error.
+- Google does not publish a fixed RPM, TPM, or RPD number for `gemini-3.5-flash-lite`. The live figures are on the project's AI Studio rate-limit page, and Google says specified limits are not guaranteed and capacity can vary. This job uses one request a day, with no retries.
+- Context caching is not available on the free tier for this model. Grounding with Google Search and Grounding with Google Maps are not available on its free tier. The pipeline does not call them.
+- Tier 1 starts when you link an active billing account. Do not do that for this job.
+
+### Data-use terms
+
+The free quota is an Unpaid Service under the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) (effective March 23, 2026). Google uses the prompt and the generated response to provide, improve, and develop Google products, services, and machine learning technologies. Human reviewers may read, annotate, and process that input and output. Google says it disconnects the data from your Google Account, API key, and Cloud project before review. Do not send sensitive, confidential, or personal information. The pricing page marks "Used to improve our products" as **Yes** on the free tier and **No** on the paid tier.
+
+What this job sends is the public deal fields already on the card: a title with the store name and the price stripped out, the numeric price, list price, discount, price claim, and the code and price-history flags. It does not send an account, an email, or the API key as prompt text.
+
+Two further clauses from those terms, for the record. If you are in the EEA, Switzerland, or the UK, Google applies the paid-service data terms to unpaid quota as well. Separately, the terms say you may use only Paid Services when making API clients available to users in those regions. This pipeline calls Gemini from GitHub Actions and does not put a Gemini client or the key in the extension. The extension only reads the static feed.
+
+### Add the key
+
+1. Open [Google AI Studio API keys](https://aistudio.google.com/apikey) and sign in with a Google account. Accept the Gemini API terms. You must be 18 or older.
+2. A new user gets a default project and key. Otherwise choose **Create API key**. Keys created in AI Studio since May 28, 2026 are authorization keys restricted to the Generative Language API. That is what this client sends in the `x-goog-api-key` header.
+3. Do not choose **Set up billing**. On the keys page the project's plan should stay **Free**. A brand-new AI Studio project avoids the verification step some imported Cloud projects need.
+4. Add the repository secret `GEMINI_API_KEY`:
+
+```sh
+gh secret set GEMINI_API_KEY --repo xeonproc/dealbots-extension
+```
+
+Or use Settings → Secrets and variables → Actions → New repository secret, with that exact name. The next "Update daily deal feed" run picks it up. Until then, the scheduled run still publishes, using the template.
 
 **Manual-candidate mode** (`pipeline/candidates.json`, `DATA_SOURCE=manual`)
 still exists as a fallback if the Slickdeals feed is ever down or you want

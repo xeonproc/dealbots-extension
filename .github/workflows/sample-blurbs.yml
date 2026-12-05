@@ -10,7 +10,9 @@ on:
     paths:
       - pipeline/src/rankWithClaude.js
       - pipeline/src/sampleBlurbs.js
+      - pipeline/src/gemini.js
       - pipeline/src/anthropic.js
+      - pipeline/src/config.js
       - .github/workflows/sample-blurbs.yml
 
 permissions:
@@ -29,5 +31,6 @@ jobs:
       - name: Write blurbs for the current feed
         working-directory: pipeline
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Optional. Unset prints template blurbs and still succeeds.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: node src/sampleBlurbs.js ../extension/deals.json 8
