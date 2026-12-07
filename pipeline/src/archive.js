@@ -383,6 +383,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-12-03",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/buy-now-pay-later-holiday-shopping.html`,
+      lastmod: "2026-12-07",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
