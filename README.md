@@ -107,7 +107,7 @@ buy-box price.
 
 - ✅ Extension UI (popup) — confirmed working, loaded unpacked in Chrome
 - ✅ Fully automated pipeline (`DATA_SOURCE=slickdeals`, the default) — ranks in code and returns up to 8 picks per run. The blurb step does not choose the picks.
-- ✅ Blurbs default to Gemini `gemini-3.5-flash-lite` on the free tier (no billing account, one call per run). No key, a rate limit, or any other model failure publishes a template blurb instead of skipping the day. See "Free blurb writer".
+- ✅ Blurbs default to Gemini `gemini-3.5-flash-lite` on the free tier (no billing account). Transient errors are retried, then `gemini-3.1-flash-lite` is tried. No key, or a failure of both models, publishes a template blurb instead of skipping the day. See "Free blurb writer".
 - ✅ "See other deals" page (`index.html`, GitHub Pages root) — colorful card grid of every pick, confirmed working including product images (needed `referrerpolicy="no-referrer"` — Slickdeals' image CDN blocks cross-origin embeds by Referer header otherwise)
 - ✅ Repo pushed to GitHub: https://github.com/xeonproc/dealbots-extension
 - ✅ GitHub Pages serving both the feed and the deals page publicly
@@ -151,7 +151,7 @@ cd pipeline
 npm run build:mock
 ```
 
-**Hearing the blurb voice without publishing** (does not rewrite the feed, archive, or post). With `GEMINI_API_KEY` set, this makes one Gemini call. With no key, it prints the template:
+**Hearing the blurb voice without publishing** (does not rewrite the feed, archive, or post). With `GEMINI_API_KEY` set, this calls Gemini. With no key, it prints the template:
 
 ```sh
 cd pipeline
@@ -162,11 +162,15 @@ That writes blurbs for the first few deals already in `extension/deals.json`. A 
 
 ## Free blurb writer
 
-GitHub Models was retired on July 30, 2026. The playground, catalog, and inference API are gone, so the workflow's `GITHUB_TOKEN` cannot call a model. The daily job uses the Gemini Developer API free tier instead. That tier does not need a billing account. The model is `gemini-3.5-flash-lite` (stable Flash-Lite). Google's pricing page lists its free-tier input and output, including thinking tokens, as **free of charge**. The job makes one `generateContent` call per run, for every pick together. It does not turn on grounding, search, or maps. Those are not on this model's free tier, and the paid tier bills them.
+GitHub Models was retired on July 30, 2026. The playground, catalog, and inference API are gone, so the workflow's `GITHUB_TOKEN` cannot call a model. The daily job uses the Gemini Developer API free tier instead. That tier does not need a billing account. The model is `gemini-3.5-flash-lite` (stable Flash-Lite). Google's pricing page lists its free-tier input and output, including thinking tokens, as **free of charge**. The job sends one `generateContent` prompt per run, for every pick together. It does not turn on grounding, search, or maps. Those are not on this model's free tier, and the paid tier bills them.
 
-Leave billing unset. Linking a billing account moves the project to a paid tier. Paid usage can require prepay, and a zero balance then fails calls until you add credits. `GEMINI_MODEL` is optional. Point it only at a model whose free-tier price is "Free of charge". `gemini-2.5-flash-lite` is still served, but Google limits new projects to people who have already used the 2.5 models and points new work at a current Flash-Lite.
+If that call hits a transient error — HTTP 429, 500, 502, 503, 504, a network error, or a timeout — the same model is tried again, four attempts in all, with waits near 10s, 30s, and 60s (plus or minus 20% jitter). A `Retry-After` header replaces the scheduled wait for that step and is capped at 60s. Client errors 400, 401, 403, and 404 are not retried. If the primary model still fails, the job tries `gemini-3.1-flash-lite` (override with `GEMINI_FALLBACK_MODEL`; `off` skips it) with the same waits and only two attempts. Added waiting is capped at 140 seconds, so a bad day stays under about five minutes even when requests also hit the 25s timeout. Only when both models fail does the run publish template blurbs. The day's feed is still published.
 
-If `GEMINI_API_KEY` is missing, or the call fails, times out, or comes back rate-limited (`429` / `RESOURCE_EXHAUSTED`), the run still publishes. Each blurb is then a template sentence from data the parser already stored. It can include the current price, the was-price and integer percent when both exist, "On sale", "Posted as the lowest price", or "Coupon deal", plus a checkout-code sentence only when `requiresCode` is true and a history sentence only when `priceHistoryChecked` is true. It does not name a retailer and does not invent a spec, a percent, or a claim. The day's picks are not dropped because the blurb step failed.
+`gemini-3.1-flash-lite` is the other current Flash-Lite on the [models page](https://ai.google.dev/gemini-api/docs/models). The [pricing page](https://ai.google.dev/gemini-api/docs/pricing) lists its free-tier input and output, including thinking tokens, as **free of charge** (checked 2026-12-07). Grounding is not on its free tier either, and the pipeline does not turn it on. The shut-down preview id `gemini-3.1-flash-lite-preview` is a different model and is not used.
+
+Leave billing unset. Linking a billing account moves the project to a paid tier. Paid usage can require prepay, and a zero balance then fails calls until you add credits. `GEMINI_MODEL` is optional. Point it only at a model whose free-tier price is "Free of charge". `gemini-2.5-flash-lite` is still served, but Google limits new projects to people who have already used the 2.5 models and points new work at a current Flash-Lite, so it is not the fallback.
+
+If `GEMINI_API_KEY` is missing, or both models fail, time out, or come back rate-limited (`429` / `RESOURCE_EXHAUSTED`), the run still publishes. Each blurb is then a template sentence from data the parser already stored. It can include the current price, the was-price and integer percent when both exist, "On sale", "Posted as the lowest price", or "Coupon deal", plus a checkout-code sentence only when `requiresCode` is true and a history sentence only when `priceHistoryChecked` is true. It does not name a retailer and does not invent a spec, a percent, or a claim. The day's picks are not dropped because the blurb step failed.
 
 Anthropic is off unless you set `BLURB_PROVIDER=anthropic` yourself, and the Actions workflow does not set that. A leftover `ANTHROPIC_API_KEY` is not read. You can delete that secret. `BLURB_PROVIDER=template` forces the template even when a Gemini key is present.
 
@@ -176,7 +180,7 @@ Checked against Google's [pricing](https://ai.google.dev/gemini-api/docs/pricing
 
 - Free tier means an active project or free trial, with no billing account. Some projects need verification before the free tier works. The free tier has no spend cap because it is not billed.
 - Limits are requests per minute (RPM), input tokens per minute (TPM), and requests per day (RPD). They apply per project, not per key. RPD resets at midnight Pacific time. Going over any one of them is a rate-limit error.
-- Google does not publish a fixed RPM, TPM, or RPD number for `gemini-3.5-flash-lite`. The live figures are on the project's AI Studio rate-limit page, and Google says specified limits are not guaranteed and capacity can vary. This job uses one request a day, with no retries.
+- Google does not publish a fixed RPM, TPM, or RPD number for `gemini-3.5-flash-lite`. The live figures are on the project's AI Studio rate-limit page, and Google says specified limits are not guaranteed and capacity can vary. A normal day is one request. A transient failure can add a few more (up to four on the primary model and two on the fallback), then stops.
 - Context caching is not available on the free tier for this model. Grounding with Google Search and Grounding with Google Maps are not available on its free tier. The pipeline does not call them.
 - Tier 1 starts when you link an active billing account. Do not do that for this job.
 

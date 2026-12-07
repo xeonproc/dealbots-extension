@@ -245,9 +245,10 @@ function isRateLimitError(err) {
 
 // The only model output in the pipeline: a short blurb per deal. Prices,
 // list prices, discount percents, and the price-history flag are already
-// set by the caller. The model may quote those figures exactly. A missing
-// key, a rate limit, or any other model failure publishes the template
-// instead of failing the day's run.
+// set by the caller. The model may quote those figures exactly. Gemini
+// retries transient failures and can try one fallback model first
+// (see gemini.js). A missing key, or a failure of both models, publishes
+// the template instead of failing the day's run.
 export async function addBlurbs(deals) {
   if (!deals || deals.length === 0) return [];
   try {
@@ -286,7 +287,7 @@ async function blurbsFromModel(deals, withFallback, call, label) {
   const prompt = buildBlurbPrompt(deals);
   let blurbs;
   try {
-    // One call for the whole day's picks.
+    // One prompt for the whole day's picks. Retries stay inside the client.
     blurbs = await call(prompt, { maxTokens: 2048, maxOutputTokens: 2048 });
   } catch (err) {
     const limited = isRateLimitError(err);
