@@ -17,6 +17,13 @@ export const config = {
   // Stable Flash-Lite. Free-tier input and output are free of charge.
   // Override with GEMINI_MODEL only to another free-tier model.
   geminiModel: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+  // Tried once the primary model has failed (including after retries).
+  // gemini-3.1-flash-lite is the other current Flash-Lite on the Gemini
+  // API models page. Its free-tier input and output, including thinking
+  // tokens, are "Free of charge" on the pricing page (checked 2026-12-07).
+  // Not gemini-2.5-flash-lite: new projects are pointed at a current
+  // Flash-Lite. Override with GEMINI_FALLBACK_MODEL. "off" skips it.
+  geminiFallbackModel: process.env.GEMINI_FALLBACK_MODEL || "gemini-3.1-flash-lite",
 
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || "",
   // Used only when BLURB_PROVIDER=anthropic.
