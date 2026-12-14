@@ -388,6 +388,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-12-07",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/fake-online-stores-holiday-scams.html`,
+      lastmod: "2026-12-14",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
