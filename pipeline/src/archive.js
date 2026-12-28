@@ -398,6 +398,11 @@ async function writeSitemap(dates) {
       lastmod: "2026-12-21",
       changefreq: "monthly",
     },
+    {
+      loc: `${siteOrigin}/guides/january-white-sale-bedding-towel-deals.html`,
+      lastmod: "2026-12-28",
+      changefreq: "monthly",
+    },
   ];
   const archiveUrls = dates.map((d) => ({
     loc: `${siteOrigin}/deals/${d}.html`,
